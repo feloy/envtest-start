@@ -29,33 +29,8 @@ jobs:
       - name: Install envtest
         run: go install sigs.k8s.io/controller-runtime/tools/setup-envtest@release-0.22
 
-      - name: Setup envtest
-        id: setup-envtest
-        run: |
-          echo "KUBEBUILDER_ASSETS=$(setup-envtest use -p path)" >> $GITHUB_ENV
+      - name: Run envtest integration tests
+        run: ./tests/integration-tests-envtest.sh
 
-      - name: Build Go program
-        run: |
-          go build -o envtest-start main.go
-
-      - name: Run envtest-start
-        run: |
-          ./envtest-start /tmp/my-custom-kubeconfig-file &
-          echo "KUBECONFIG=/tmp/my-custom-kubeconfig-file" >> $GITHUB_ENV
-
-      - name: check that a "kubernetes" service is present
-        run: ${KUBEBUILDER_ASSETS}/kubectl get all | grep 'service/kubernetes'
-
-      - name: stop envtest-start
-        run: pkill -f envtest-start
-
-      - name: Run envtest-start with users
-        run: |
-          ./envtest-start --users 2 /tmp/my-custom-kubeconfig-file &
-          echo "KUBECONFIG=/tmp/my-custom-kubeconfig-file" >> $GITHUB_ENV
-
-      - name: check that kubeconfig files for users are present
-        run: ls /tmp/user1-kubeconfig /tmp/user2-kubeconfig /tmp/my-custom-kubeconfig-file
-
-      - name: stop envtest-start
-        run: pkill -f envtest-start
+      - name: Run fake kubelet integration tests
+        run: ./tests/integration-tests-fake-kubelet.sh
