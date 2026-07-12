@@ -1,0 +1,214 @@
+openapi: "3.1.0"
+info:
+  title: envtest-start Fake Kubelet API
+  description: |
+    When started with `--fake-kubelet`, envtest-start runs two local servers:
+
+    - **Kubelet server** (`https://127.0.0.1:10250`) — serves the kubelet log endpoint
+      that the kube-apiserver proxies `kubectl logs` requests to. The TLS certificate
+      is self-signed and regenerated each run.
+    - **Management server** (`http://127.0.0.1:10260`) — plain HTTP endpoints for test
+      scripts to inject and clear fake log data.
+
+    Port numbers are configurable with `--kubelet-port` and `--management-port`.
+  version: "1.0.0"
+
+paths:
+  /containerLogs/{namespace}/{podname}/{containername}:
+    servers:
+      - url: https://127.0.0.1:10250
+        description: Fake kubelet HTTPS server (self-signed TLS, regenerated each run)
+    get:
+      summary: Get container logs
+      description: |
+        Implements the kubelet's `/containerLogs` endpoint. The kube-apiserver proxies
+        `kubectl logs` requests here. Supports one-shot fetch, streaming (follow mode),
+        previous-container logs, tail filtering, time-based filtering, and RFC3339Nano
+        timestamps.
+
+        When `follow=true`, the response is kept open and new lines injected via the
+        management server are streamed to the client as they arrive. The connection
+        closes when the client disconnects or the server shuts down.
+      parameters:
+        - name: namespace
+          in: path
+          required: true
+          schema:
+            type: string
+          description: Kubernetes namespace of the pod.
+        - name: podname
+          in: path
+          required: true
+          schema:
+            type: string
+          description: Name of the pod.
+        - name: containername
+          in: path
+          required: true
+          schema:
+            type: string
+          description: Name of the container.
+        - name: follow
+          in: query
+          schema:
+            type: boolean
+            default: false
+          description: |
+            Keep the connection open and stream new log lines as they are injected.
+            Ignored when `previous=true`.
+        - name: previous
+          in: query
+          schema:
+            type: boolean
+            default: false
+          description: Return logs from the previous container run (separate store from current).
+        - name: tailLines
+          in: query
+          schema:
+            type: integer
+            minimum: 0
+          description: Return only the last N lines. Omit to return all stored lines.
+        - name: sinceSeconds
+          in: query
+          schema:
+            type: integer
+            minimum: 0
+          description: Return only lines injected within the last N seconds.
+        - name: timestamps
+          in: query
+          schema:
+            type: boolean
+            default: false
+          description: Prepend an RFC3339Nano timestamp and a space to each log line.
+      responses:
+        "200":
+          description: |
+            Log lines, one per line. When `follow=true` the body is a streaming
+            chunked response; otherwise it is returned in one shot.
+          content:
+            text/plain:
+              schema:
+                type: string
+              examples:
+                no_timestamps:
+                  summary: Plain log lines
+                  value: "hello world\nsecond line\n"
+                with_timestamps:
+                  summary: Log lines with RFC3339Nano timestamps
+                  value: "2024-01-15T10:30:00.123456789Z hello world\n2024-01-15T10:30:01.000000000Z second line\n"
+
+  /inject/{namespace}/{podname}/{containername}:
+    servers:
+      - url: http://127.0.0.1:10260
+        description: Management HTTP server
+    post:
+      summary: Inject log lines
+      description: |
+        Inject one or more log lines into the fake log store for a container.
+        Each non-empty line in the plain-text request body becomes a `LogEntry`
+        timestamped at the moment of injection. Clients subscribed in follow mode
+        receive new entries immediately.
+      parameters:
+        - name: namespace
+          in: path
+          required: true
+          schema:
+            type: string
+          description: Kubernetes namespace of the pod.
+        - name: podname
+          in: path
+          required: true
+          schema:
+            type: string
+          description: Name of the pod.
+        - name: containername
+          in: path
+          required: true
+          schema:
+            type: string
+          description: Name of the container.
+        - name: previous
+          in: query
+          schema:
+            type: boolean
+            default: false
+          description: Inject into the previous-run log store instead of the current one.
+      requestBody:
+        required: true
+        content:
+          text/plain:
+            schema:
+              type: string
+            examples:
+              single_line:
+                summary: Single log line
+                value: "hello world"
+              multi_line:
+                summary: Multiple log lines
+                value: "first line\nsecond line\nthird line"
+      responses:
+        "200":
+          description: Number of non-empty lines that were injected.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - injected
+                properties:
+                  injected:
+                    type: integer
+                    description: Count of log lines added to the store.
+              examples:
+                two_lines:
+                  value:
+                    injected: 2
+
+  /clear/{namespace}/{podname}/{containername}:
+    servers:
+      - url: http://127.0.0.1:10260
+        description: Management HTTP server
+    delete:
+      summary: Clear log entries
+      description: Remove all stored log entries for a given container.
+      parameters:
+        - name: namespace
+          in: path
+          required: true
+          schema:
+            type: string
+          description: Kubernetes namespace of the pod.
+        - name: podname
+          in: path
+          required: true
+          schema:
+            type: string
+          description: Name of the pod.
+        - name: containername
+          in: path
+          required: true
+          schema:
+            type: string
+          description: Name of the container.
+        - name: previous
+          in: query
+          schema:
+            type: boolean
+            default: false
+          description: Clear the previous-run log store instead of the current one.
+      responses:
+        "200":
+          description: Confirmation that the store was cleared.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - cleared
+                properties:
+                  cleared:
+                    type: boolean
+              examples:
+                ok:
+                  value:
+                    cleared: true
