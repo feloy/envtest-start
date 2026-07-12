@@ -31,3 +31,6 @@ jobs:
 
       - name: Run envtest integration tests
         run: ./tests/integration-tests-envtest.sh
+
+      - name: Run fake kubelet integration tests
+        run: ./tests/integration-tests-fake-kubelet.sh
