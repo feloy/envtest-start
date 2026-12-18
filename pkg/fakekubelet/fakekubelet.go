@@ -3,6 +3,7 @@ package fakekubelet
 import (
 	"context"
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -52,6 +53,10 @@ func New(opts ...Option) Interface {
 }
 
 func (fk *fakeKubelet) Start(ctx context.Context) error {
+	if fk.cancelSessions != nil {
+		return errors.New("fake kubelet already started")
+	}
+
 	tlsCfg, err := fk.tlsGen.GenerateSelfSignedTLSConfig()
 	if err != nil {
 		return fmt.Errorf("generating TLS config: %w", err)
@@ -94,6 +99,7 @@ func (fk *fakeKubelet) Stop(ctx context.Context) error {
 	var firstErr error
 	if fk.cancelSessions != nil {
 		fk.cancelSessions()
+		fk.cancelSessions = nil
 	}
 	if fk.kubeletServer != nil {
 		if err := fk.kubeletServer.Shutdown(ctx); err != nil && firstErr == nil {

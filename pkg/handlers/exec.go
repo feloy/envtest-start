@@ -32,6 +32,8 @@ type execCall struct {
 	TTY     bool     `json:"tty"`
 }
 
+const maxExecCallsPerTarget = 1000
+
 type execHistory struct {
 	mu    sync.Mutex
 	calls map[execTarget][]execCall
@@ -40,7 +42,11 @@ type execHistory struct {
 func (h *execHistory) record(call execCall) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.calls[call.execTarget] = append(h.calls[call.execTarget], call)
+	calls := append(h.calls[call.execTarget], call)
+	if len(calls) > maxExecCallsPerTarget {
+		calls = slices.Clone(calls[len(calls)-maxExecCallsPerTarget:])
+	}
+	h.calls[call.execTarget] = calls
 }
 
 func (h *execHistory) list(w http.ResponseWriter, r *http.Request) {
@@ -92,6 +98,11 @@ func (s execSession) ExecInContainer(ctx context.Context, _ string, _ types.UID,
 	}
 	if stdin == nil {
 		return nil
+	}
+
+	if c, ok := stdin.(io.Closer); ok {
+		// Unblocks the copy goroutine below when the session ends.
+		defer c.Close()
 	}
 
 	done := make(chan error, 1)
