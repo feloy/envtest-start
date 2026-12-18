@@ -27,9 +27,9 @@ func TestExecHistory(t *testing.T) {
 	sidecar := execTarget{"default", "mypod", "sidecar"}
 	command := []string{"psql", "-U", "report user", ""}
 	calls := []execCall{
-		{target, command, true},
-		{sidecar, []string{"/bin/ash"}, true},
-		{target, []string{"/bin/bash"}, false},
+		{execTarget: target, Command: command, TTY: true},
+		{execTarget: sidecar, Command: []string{"/bin/ash"}, TTY: true},
+		{execTarget: target, Command: []string{"/bin/bash"}},
 	}
 	for _, call := range calls {
 		session := execSession{call.execTarget, history}
@@ -78,7 +78,7 @@ func TestExecRejectedRequests(t *testing.T) {
 }
 
 func TestExecStreams(t *testing.T) {
-	s := execSession{history: &execHistory{calls: make(map[execTarget][]execCall)}}
+	s := execSession{history: &execHistory{}}
 	var out bytes.Buffer
 	if err := s.ExecInContainer(t.Context(), "", "", "", []string{"sh"}, strings.NewReader("hello"), execOutput{&out}, nil, true, nil, 0); err != nil {
 		t.Fatal(err)
@@ -98,7 +98,7 @@ func TestExecStreams(t *testing.T) {
 }
 
 func TestExecResizeAndCancellation(t *testing.T) {
-	s := execSession{history: &execHistory{calls: make(map[execTarget][]execCall)}}
+	s := execSession{history: &execHistory{}}
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	in, writer := io.Pipe()
@@ -120,5 +120,40 @@ func TestExecResizeAndCancellation(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("session stayed open after cancellation")
+	}
+}
+
+func TestExecResizeWithOverlappingSessions(t *testing.T) {
+	h, _ := newTestHandler()
+	history := &h.(*handlers).execs
+	target := execTarget{"default", "mypod", "db"}
+	first := &execCall{execTarget: target, TTY: true}
+	second := &execCall{execTarget: target, TTY: true}
+	other := &execCall{execTarget: execTarget{"default", "mypod", "sidecar"}, TTY: true}
+	initial := remotecommand.TerminalSize{Width: 120, Height: 40}
+	updated := remotecommand.TerminalSize{Width: 120, Height: 20}
+	history.record(first, true)
+	history.resize(first, initial)
+	history.record(other, true)
+	history.resize(other, initial)
+	history.record(second, true)
+	history.resize(second, updated)
+	history.resize(first, initial)
+	if first.TerminalSize != nil || second.TerminalSize == nil || second.TerminalSize.Height != 20 {
+		t.Fatalf("terminal sizes after overlap = %v, %v", first.TerminalSize, second.TerminalSize)
+	}
+	history.finish(first)
+	if history.active[target] != second {
+		t.Fatal("finishing the previous session stopped tracking the current one")
+	}
+
+	w := httptest.NewRecorder()
+	h.ManagementHandler().ServeHTTP(w, httptest.NewRequest("DELETE", "/exec-calls/default/mypod/db", nil))
+	history.resize(second, initial)
+	if len(history.calls[target]) != 0 || history.active[target] != nil {
+		t.Fatal("a resize restored cleared history")
+	}
+	if other.TerminalSize == nil || other.TerminalSize.Height != 40 {
+		t.Fatalf("sidecar size = %v", other.TerminalSize)
 	}
 }

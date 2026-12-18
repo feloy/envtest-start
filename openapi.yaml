@@ -20,7 +20,8 @@ paths:
     description: |
       Establishes a Kubernetes remote-command stream. Each session records the command
       and TTY flag before sending Connected followed by CRLF on stdout. Input is echoed
-      and terminal resize events are consumed. Closing stdin or disconnecting ends the session.
+      and the latest terminal size is reported through the management API. Closing stdin or
+      disconnecting ends the session.
     parameters:
       - $ref: '#/components/parameters/Namespace'
       - $ref: '#/components/parameters/PodName'
@@ -92,12 +93,20 @@ paths:
                     container: { type: string }
                     command: { type: array, items: { type: string } }
                     tty: { type: boolean }
+                    terminalSize:
+                      type: object
+                      description: Latest size received for the container's most recently opened TTY session, included while that session is open and has sent a resize event.
+                      required: [width, height]
+                      properties:
+                        width: { type: integer, minimum: 0, maximum: 65535, description: Terminal columns. }
+                        height: { type: integer, minimum: 0, maximum: 65535, description: Terminal rows. }
               example:
                 - namespace: default
                   pod: mypod
                   container: db
                   command: [psql, -U, "report user"]
                   tty: true
+                  terminalSize: { width: 100, height: 30 }
     delete:
       summary: Clear exec history for this container, keeping active sessions open
       responses:

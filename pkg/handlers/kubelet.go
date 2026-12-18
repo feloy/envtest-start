@@ -20,7 +20,7 @@ type handlers struct {
 }
 
 func New(s logstore.Interface) Interface {
-	return &handlers{store: s, execs: execHistory{calls: make(map[execTarget][]execCall)}}
+	return &handlers{store: s}
 }
 
 func (h *handlers) KubeletHandler() http.Handler {
