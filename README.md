@@ -53,10 +53,13 @@ kubectl exec -it mypod -c mycontainer -- psql -U 'report user'
 While the terminal is open, a test can fetch the history from the management server.
 Calls appear in connection order and remain available after disconnect. Arguments with
 spaces and empty arguments each keep their own place in the array.
+After the fake kubelet receives a resize event, the latest TTY session for the container
+reports `terminalSize.width` in columns and `terminalSize.height` in rows. Poll the history
+after resizing to wait for the new dimensions to arrive. The size is omitted after the session ends.
 
 ```bash
 curl -s http://127.0.0.1:10260/exec-calls/default/mypod/mycontainer
-# [{"namespace":"default","pod":"mypod","container":"mycontainer","command":["psql","-U","report user"],"tty":true}]
+# [{"namespace":"default","pod":"mypod","container":"mycontainer","command":["psql","-U","report user"],"tty":true,"terminalSize":{"width":100,"height":30}}]
 ```
 
 Closing the client or its stdin stream ends the session. For a one-shot test, omit

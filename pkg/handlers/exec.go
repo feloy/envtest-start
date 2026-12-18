@@ -28,38 +28,79 @@ func targetFromRequest(r *http.Request) execTarget {
 
 type execCall struct {
 	execTarget
-	Command []string `json:"command"`
-	TTY     bool     `json:"tty"`
+	Command      []string      `json:"command"`
+	TTY          bool          `json:"tty"`
+	TerminalSize *terminalSize `json:"terminalSize,omitempty"`
+}
+
+type terminalSize struct {
+	Width  uint16 `json:"width"`
+	Height uint16 `json:"height"`
 }
 
 const maxExecCallsPerTarget = 1000
 
 type execHistory struct {
-	mu    sync.Mutex
-	calls map[execTarget][]execCall
+	mu     sync.Mutex
+	calls  map[execTarget][]*execCall
+	active map[execTarget]*execCall
 }
 
-func (h *execHistory) record(call execCall) {
+func (h *execHistory) record(call *execCall, trackSize bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	calls := append(h.calls[call.execTarget], call)
+	if h.calls == nil {
+		h.calls = make(map[execTarget][]*execCall)
+		h.active = make(map[execTarget]*execCall)
+	}
+	target := call.execTarget
+	calls := append(h.calls[target], call)
 	if len(calls) > maxExecCallsPerTarget {
 		calls = slices.Clone(calls[len(calls)-maxExecCallsPerTarget:])
 	}
-	h.calls[call.execTarget] = calls
+	h.calls[target] = calls
+	if trackSize {
+		if previous := h.active[target]; previous != nil {
+			previous.TerminalSize = nil
+		}
+		h.active[target] = call
+	}
+}
+
+func (h *execHistory) resize(call *execCall, size remotecommand.TerminalSize) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.active[call.execTarget] == call {
+		call.TerminalSize = &terminalSize{Width: size.Width, Height: size.Height}
+	}
+}
+
+func (h *execHistory) finish(call *execCall) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.active[call.execTarget] == call {
+		call.TerminalSize = nil
+		delete(h.active, call.execTarget)
+	}
 }
 
 func (h *execHistory) list(w http.ResponseWriter, r *http.Request) {
 	h.mu.Lock()
-	calls := append([]execCall{}, h.calls[targetFromRequest(r)]...)
+	history := h.calls[targetFromRequest(r)]
+	calls := make([]execCall, len(history))
+	for i, call := range history {
+		calls[i] = *call
+	}
 	h.mu.Unlock()
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(calls)
 }
 
 func (h *execHistory) clear(w http.ResponseWriter, r *http.Request) {
+	target := targetFromRequest(r)
 	h.mu.Lock()
-	delete(h.calls, targetFromRequest(r))
+	delete(h.calls, target)
+	delete(h.active, target)
 	h.mu.Unlock()
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -87,7 +128,12 @@ type execSession struct {
 }
 
 func (s execSession) ExecInContainer(ctx context.Context, _ string, _ types.UID, _ string, command []string, stdin io.Reader, stdout, _ io.WriteCloser, tty bool, resize <-chan remotecommand.TerminalSize, _ time.Duration) error {
-	s.history.record(execCall{execTarget: s.target, Command: slices.Clone(command), TTY: tty})
+	call := &execCall{execTarget: s.target, Command: slices.Clone(command), TTY: tty}
+	trackSize := tty && stdin != nil && resize != nil
+	s.history.record(call, trackSize)
+	if trackSize {
+		defer s.history.finish(call)
+	}
 
 	var output io.Writer = io.Discard
 	if stdout != nil {
@@ -116,10 +162,12 @@ func (s execSession) ExecInContainer(ctx context.Context, _ string, _ types.UID,
 			return err
 		case <-ctx.Done():
 			return nil
-		case _, ok := <-resize:
+		case size, ok := <-resize:
 			if !ok {
 				resize = nil
+				continue
 			}
+			s.history.resize(call, size)
 		}
 	}
 }
