@@ -50,11 +50,9 @@ func (s *logStore) Append(key ContainerKey, entries []LogEntry, previous bool) {
 	s.mu.Unlock()
 
 	s.subMu.Lock()
-	subs := make([]chan LogEntry, len(s.subs[key]))
-	copy(subs, s.subs[key])
-	s.subMu.Unlock()
+	defer s.subMu.Unlock()
 
-	for _, ch := range subs {
+	for _, ch := range s.subs[key] {
 		for _, entry := range entries {
 			select {
 			case ch <- entry:

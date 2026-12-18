@@ -20,10 +20,9 @@ go install sigs.k8s.io/controller-runtime/tools/setup-envtest@release-0.22
 export KUBEBUILDER_ASSETS=$(setup-envtest use -p path)
 ```
 
-## Fake kubelet log server
+## Fake kubelet
 
-Pass `--fake-kubelet` to start two additional local servers that let tests exercise
-`kubectl logs` against injected fake log data:
+Pass `--fake-kubelet` to start two local servers for testing container logs and terminal connections.
 
 ```bash
 ./envtest-start --fake-kubelet /path/to/kubeconfig
@@ -31,10 +30,37 @@ Pass `--fake-kubelet` to start two additional local servers that let tests exerc
 
 | Server | Address | Protocol | Purpose |
 |---|---|---|---|
-| Kubelet | `127.0.0.1:10250` | HTTPS (self-signed) | Serves `GET /containerLogs/…` — proxied by the kube-apiserver for `kubectl logs` |
-| Management | `127.0.0.1:10260` | HTTP | `POST /inject/…` and `DELETE /clear/…` for test scripts to control log data |
+| Kubelet | `127.0.0.1:10250` | HTTPS (self-signed) | Serves `/containerLogs/…` and `/exec/…` through the Kubernetes API server |
+| Management | `127.0.0.1:10260` | HTTP | Lets test scripts inject logs and inspect or clear exec calls |
 
 Ports are configurable with `--kubelet-port` and `--management-port`.
+
+### Testing terminal connections
+
+Assign the test pod to a Node whose InternalIP is `127.0.0.1` and whose kubelet port
+matches the fake server. Set the pod status to Running for `kubectl exec`. The
+[integration test](tests/integration-tests-fake-kubelet.sh) creates both resources.
+
+Clear the container's call history, then open a terminal through the dashboard or with
+`kubectl`. Each connection prints `Connected`, echoes stdin, and accepts terminal resize
+events. The fake records any requested executable and arguments without running a process.
+
+```bash
+curl -X DELETE http://127.0.0.1:10260/exec-calls/default/mypod/mycontainer
+kubectl exec -it mypod -c mycontainer -- psql -U 'report user'
+```
+
+While the terminal is open, a test can fetch the history from the management server.
+Calls appear in connection order and remain available after disconnect. Arguments with
+spaces and empty arguments each keep their own place in the array.
+
+```bash
+curl -s http://127.0.0.1:10260/exec-calls/default/mypod/mycontainer
+# [{"namespace":"default","pod":"mypod","container":"mycontainer","command":["psql","-U","report user"],"tty":true}]
+```
+
+Closing the client or its stdin stream ends the session. For a one-shot test, omit
+`-it` to receive the greeting and a successful exit status with `tty: false` in the history.
 
 ### Injecting logs
 

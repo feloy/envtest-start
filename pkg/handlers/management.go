@@ -14,6 +14,8 @@ func (h *handlers) ManagementHandler() http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("POST /inject/{namespace}/{podname}/{containername}", h.injectHandler())
 	mux.Handle("DELETE /clear/{namespace}/{podname}/{containername}", h.clearHandler())
+	mux.HandleFunc("GET /exec-calls/{namespace}/{podname}/{containername}", h.execs.list)
+	mux.HandleFunc("DELETE /exec-calls/{namespace}/{podname}/{containername}", h.execs.clear)
 	return mux
 }
 
