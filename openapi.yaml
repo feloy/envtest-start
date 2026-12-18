@@ -4,16 +4,106 @@ info:
   description: |
     When started with `--fake-kubelet`, envtest-start runs two local servers:
 
-    - **Kubelet server** (`https://127.0.0.1:10250`) — serves the kubelet log endpoint
-      that the kube-apiserver proxies `kubectl logs` requests to. The TLS certificate
+    - **Kubelet server** (`https://127.0.0.1:10250`) — serves the container log and exec
+      endpoints used by the Kubernetes API server. The TLS certificate
       is self-signed and regenerated each run.
     - **Management server** (`http://127.0.0.1:10260`) — plain HTTP endpoints for test
-      scripts to inject and clear fake log data.
+      scripts to inject logs and inspect or clear exec calls.
 
     Port numbers are configurable with `--kubelet-port` and `--management-port`.
   version: "1.0.0"
 
 paths:
+  /exec/{namespace}/{podname}/{containername}:
+    servers:
+      - url: https://127.0.0.1:10250
+    description: |
+      Establishes a Kubernetes remote-command stream. Each session records the command
+      and TTY flag before sending Connected followed by CRLF on stdout. Input is echoed
+      and terminal resize events are consumed. Closing stdin or disconnecting ends the session.
+    parameters:
+      - $ref: '#/components/parameters/Namespace'
+      - $ref: '#/components/parameters/PodName'
+      - $ref: '#/components/parameters/ContainerName'
+      - in: query
+        name: command
+        required: true
+        description: Repeat once per argument, in order. The first value names the executable.
+        style: form
+        explode: true
+        schema:
+          type: array
+          minItems: 1
+          items:
+            type: string
+      - in: query
+        name: input
+        description: Set to 1 to stream stdin.
+        schema: { type: string, enum: ["1"] }
+      - in: query
+        name: output
+        description: Set to 1 to receive stdout.
+        schema: { type: string, enum: ["1"] }
+      - in: query
+        name: error
+        description: Set to 1 to request stderr for a non-TTY session.
+        schema: { type: string, enum: ["1"] }
+      - in: query
+        name: tty
+        description: Set to 1 to open a terminal session.
+        schema: { type: string, enum: ["1"] }
+    get:
+      summary: Open an exec session with a streaming upgrade
+      responses:
+        "101":
+          description: Switched to the negotiated Kubernetes streaming protocol.
+        "400":
+          description: Missing command or requested streams.
+    post:
+      summary: Open an exec session with a SPDY upgrade
+      responses:
+        "101":
+          description: Switched to SPDY.
+        "400":
+          description: Missing command or requested streams.
+
+  /exec-calls/{namespace}/{podname}/{containername}:
+    servers:
+      - url: http://127.0.0.1:10260
+    parameters:
+      - $ref: '#/components/parameters/Namespace'
+      - $ref: '#/components/parameters/PodName'
+      - $ref: '#/components/parameters/ContainerName'
+    get:
+      summary: List established exec sessions for this container in connection order
+      responses:
+        "200":
+          description: Includes active and disconnected sessions. An empty history returns [].
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  required: [namespace, pod, container, command, tty]
+                  properties:
+                    namespace: { type: string }
+                    pod: { type: string }
+                    container: { type: string }
+                    command: { type: array, items: { type: string } }
+                    tty: { type: boolean }
+              example:
+                - namespace: default
+                  pod: mypod
+                  container: db
+                  command: [psql, -U, "report user"]
+                  tty: true
+    delete:
+      summary: Clear exec history for this container, keeping active sessions open
+      responses:
+        "204":
+          description: The container's history was cleared.
+
   /containerLogs/{namespace}/{podname}/{containername}:
     servers:
       - url: https://127.0.0.1:10250
@@ -212,3 +302,21 @@ paths:
                 ok:
                   value:
                     cleared: true
+
+components:
+  parameters:
+    Namespace:
+      name: namespace
+      in: path
+      required: true
+      schema: { type: string }
+    PodName:
+      name: podname
+      in: path
+      required: true
+      schema: { type: string }
+    ContainerName:
+      name: containername
+      in: path
+      required: true
+      schema: { type: string }

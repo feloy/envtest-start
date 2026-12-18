@@ -16,15 +16,18 @@ type Interface interface {
 
 type handlers struct {
 	store logstore.Interface
+	execs execHistory
 }
 
 func New(s logstore.Interface) Interface {
-	return &handlers{store: s}
+	return &handlers{store: s, execs: execHistory{calls: make(map[execTarget][]execCall)}}
 }
 
 func (h *handlers) KubeletHandler() http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("GET /containerLogs/{namespace}/{podname}/{containername}", h.containerLogsHandler())
+	mux.HandleFunc("GET /exec/{namespace}/{podname}/{containername}", h.exec)
+	mux.HandleFunc("POST /exec/{namespace}/{podname}/{containername}", h.exec)
 	return mux
 }
 

@@ -29,6 +29,7 @@ type fakeKubelet struct {
 
 	kubeletServer    *http.Server
 	managementServer *http.Server
+	cancelSessions   context.CancelFunc
 }
 
 type Option func(*fakeKubelet)
@@ -79,6 +80,10 @@ func (fk *fakeKubelet) Start(ctx context.Context) error {
 		return fmt.Errorf("listening on management port: %w", err)
 	}
 
+	// Shutdown does not close hijacked exec connections.
+	sessionCtx, cancel := context.WithCancel(ctx)
+	fk.cancelSessions = cancel
+	fk.kubeletServer.BaseContext = func(net.Listener) context.Context { return sessionCtx }
 	go fk.kubeletServer.ServeTLS(kubeletLn, "", "")
 	go fk.managementServer.Serve(mgmtLn)
 
@@ -87,6 +92,9 @@ func (fk *fakeKubelet) Start(ctx context.Context) error {
 
 func (fk *fakeKubelet) Stop(ctx context.Context) error {
 	var firstErr error
+	if fk.cancelSessions != nil {
+		fk.cancelSessions()
+	}
 	if fk.kubeletServer != nil {
 		if err := fk.kubeletServer.Shutdown(ctx); err != nil && firstErr == nil {
 			firstErr = err

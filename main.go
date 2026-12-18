@@ -17,7 +17,7 @@ import (
 
 func main() {
 	users := flag.Int("users", 0, "add users to the testenv cluster, named user1, user2, user3, etc.")
-	fakeKubeletFlag := flag.Bool("fake-kubelet", false, "start a fake kubelet log server")
+	fakeKubeletFlag := flag.Bool("fake-kubelet", false, "start a fake kubelet for container logs and exec sessions")
 	kubeletPort := flag.Int("kubelet-port", 10250, "port for the fake kubelet HTTPS server")
 	managementPort := flag.Int("management-port", 10260, "port for the management HTTP server")
 	nodeName := flag.String("node-name", "fake-node", "name of the fake node to register")
@@ -85,6 +85,7 @@ func main() {
 		fmt.Printf("  Management HTTP server: http://127.0.0.1:%d\n", *managementPort)
 		fmt.Printf("  Inject logs:  curl -X POST http://127.0.0.1:%d/inject/{ns}/{pod}/{container} -d 'log line'\n", *managementPort)
 		fmt.Printf("  Clear logs:   curl -X DELETE http://127.0.0.1:%d/clear/{ns}/{pod}/{container}\n", *managementPort)
+		fmt.Printf("  Exec calls:   curl http://127.0.0.1:%d/exec-calls/{ns}/{pod}/{container}\n", *managementPort)
 	}
 
 	fmt.Printf("Waiting for signal (Ctrl-C or kill %d) to stop...", os.Getpid())
